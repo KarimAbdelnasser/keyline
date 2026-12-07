@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20viewBox%3D%270%200%2032%2032%27%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%3E%3Crect%20width%3D%2732%27%20height%3D%2732%27%20rx%3D%278%27%20fill%3D%27%2308090b%27%2F%3E%3Crect%20x%3D%279%27%20y%3D%279%27%20width%3D%2714%27%20height%3D%2714%27%20rx%3D%274%27%20fill%3D%27%23c6ff3d%27%2F%3E%3C%2Fsvg%3E">
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Keyline — API documentation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body style="display:block">
+<main style="max-width:860px;margin:0 auto;padding:40px 22px 80px">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:26px">
+    <a class="brand" href="/"><span class="brand-mark"></span><span class="brand-name">keyline</span></a>
+    <a class="ghost small" href="/">← Back to the console</a>
+  </div>
+  <div class="docs">
+    <h1>API documentation</h1>
+    <p class="lede">Keyline meters API traffic per key. Two surfaces: the metered API your customers call, and the console API the dashboard uses. Everything is JSON over HTTPS.</p>
+
+    <div class="card">
+      <h2>1. Authenticate</h2>
+      <p>Every metered call needs a key in the <span class="mono">authorization</span> header. Keys look like <span class="mono">kl_live_</span> plus 32 hex characters. The server stores only a SHA-256 hash and a 16-character display prefix, so the plaintext is never in the database and cannot be recovered from it.</p>
+      <div class="code">curl https://keyline.vercel.app/api/v1/ping \
+  -H "authorization: Bearer kl_live_…"</div>
+      <div class="code" style="margin-top:10px">{
+  "ok": true,
+  "tenant": { "id": "ten_demo", "key_name": "Partner sandbox", "key_prefix": "kl_live_part0000" },
+  "rate":  { "limit": 5, "used": 2, "remaining": 3, "window_seconds": 60 },
+  "quota": { "limit": 200, "used": 168, "remaining": 32 }
+}</div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>2. Read the counters off the headers</h2>
+      <table><tbody>
+        <tr><td>x-ratelimit-limit</td><td>requests allowed in the current 60-second window</td></tr>
+        <tr><td>x-ratelimit-remaining</td><td>requests left in this window</td></tr>
+        <tr><td>x-ratelimit-reset</td><td>unix seconds when the window rolls over</td></tr>
+        <tr><td>x-quota-limit</td><td>the month's allowance for this key</td></tr>
+        <tr><td>x-quota-remaining</td><td>what is left this month</td></tr>
+        <tr><td>x-quota-reset</td><td>first day of the next month</td></tr>
+        <tr><td>retry-after</td><td>on a 429, seconds until the window resets</td></tr>
+      </tbody></table>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>3. The metered endpoint</h2>
+      <p><span class="method post">POST</span><span class="mono">/api/v1/transform</span> — the demo workload. It transforms text, and every call costs one request against the key's window and month.</p>
+      <div class="code">curl -X POST https://keyline.vercel.app/api/v1/transform \
+  -H "authorization: Bearer kl_live_…" \
+  -H "content-type: application/json" \
+  -d '{"text":"Keyline enforces limits per key","op":"slug"}'
+
+{ "op": "slug", "input_length": 30, "output": "keyline-enforces-limits-per-key", "key": "kl_live_part0000", "ms": 4 }</div>
+      <p style="margin-top:12px">Operations: <span class="mono">upper</span>, <span class="mono">lower</span>, <span class="mono">reverse</span>, <span class="mono">slug</span>, <span class="mono">words</span>. Text is capped at 2000 characters.</p>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>4. Console endpoints</h2>
+      <table><tbody>
+        <tr><td><span class="method post">POST</span>/api/admin/demo</td><td>session token for the demo workspace</td></tr>
+        <tr><td><span class="method post">POST</span>/api/admin/signup</td><td><span class="mono">{"name","email"}</span> → tenant, session, first key</td></tr>
+        <tr><td><span class="method">GET</span>/api/admin/me</td><td>tenant, keys with live counters, 24h stats, recent log</td></tr>
+        <tr><td><span class="method post">POST</span>/api/admin/keys</td><td><span class="mono">{"name","rate_limit","monthly_quota"}</span></td></tr>
+        <tr><td><span class="method patch">PATCH</span>/api/admin/keys/:id/limits</td><td>raise or lower a key's limits in place</td></tr>
+        <tr><td><span class="method post">POST</span>/api/admin/keys/:id/rotate</td><td>revoke and replace, same limits</td></tr>
+        <tr><td><span class="method post">POST</span>/api/admin/keys/:id/revoke</td><td>kill the key immediately</td></tr>
+        <tr><td><span class="method post">POST</span>/api/admin/keys/:id/burst</td><td>fire N metered requests in order (the boundary test)</td></tr>
+        <tr><td><span class="method">GET</span>/api/admin/series</td><td>hourly accepted / rejected counts for 24h</td></tr>
+      </tbody></table>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>5. Errors</h2>
+      <table><tbody>
+        <tr><td>401 · invalid_key</td><td>no key matches the bearer token</td></tr>
+        <tr><td>401 · key_revoked</td><td>the key exists but was revoked</td></tr>
+        <tr><td>429 · rate_limited</td><td>over the per-minute limit; <span class="mono">retry-after</span> is set</td></tr>
+        <tr><td>429 · quota_exceeded</td><td>the month's allowance is spent for this key</td></tr>
+        <tr><td>400 · invalid_request</td><td>missing text, unknown op, or body over the cap</td></tr>
+      </tbody></table>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>6. How the limit is enforced</h2>
+      <p>Each request runs one statement against the counter row for its key and its current minute:</p>
+      <div class="code">insert into rate_windows (key_id, window_start, hits) values ($1, $2, 1)
+on conflict (key_id, window_start)
+do update set hits = rate_windows.hits + 1
+returning hits;</div>
+      <p style="margin-top:12px">The increment happens inside the row lock, so two requests in the same millisecond get different counts and the boundary is exact: with a limit of 5, request 6 is the first 429. The quota counter is a second statement with the same shape, keyed by the month, and it only increments for requests that passed the window check — a rate-limited request never burns quota.</p>
+    </div>
+  </div>
+  <footer class="foot" style="border:0;padding:26px 0 0;margin-top:26px">
+    <span>Keyline — a portfolio demo. The workspace you land in is shared demo data.</span>
+    <span class="mono">Vercel · Neon Postgres</span>
+  </footer>
+</main>
+</body>
+</html>
